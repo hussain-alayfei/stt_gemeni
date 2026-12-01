@@ -16,7 +16,7 @@ const MAX_CONCURRENT = 3;
 const THEME_KEY = "stt-theme";
 const USAGE_KEY = "stt-usage-v1";
 
-type Stage = "idle" | "converting" | "uploading" | "done" | "error";
+type Stage = "idle" | "queued" | "converting" | "uploading" | "done" | "error";
 type ThemeMode = "light" | "dark" | "system";
 type HealthState = "checking" | "connected" | "error";
 
@@ -67,6 +67,10 @@ function extensionOf(name: string) {
 function humanSize(bytes: number) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function fileKey(file: File) {
+  return JSON.stringify([file.name, file.size, file.lastModified, file.type]);
 }
 
 function itemId(file: File) {
@@ -128,6 +132,10 @@ export default function Home() {
   const [items, setItems] = useState<AudioItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const processingLock = useRef(false);
+  const loadedKeys = useRef(new Set<string>());
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [uploadNotice, setUploadNotice] = useState("");
   const [copyAllStatus, setCopyAllStatus] = useState<"idle" | "copied" | "error">("idle");
   const copyAllTimer = useRef<number | undefined>(undefined);
 
@@ -186,7 +194,15 @@ export default function Home() {
     const incoming = Array.from(fileList);
     if (!incoming.length) return;
 
-    const next = incoming.map((file) => ({
+    const unique = incoming.filter((file) => {
+      const key = fileKey(file);
+      if (loadedKeys.current.has(key)) return false;
+      loadedKeys.current.add(key);
+      return true;
+    });
+    const skipped = incoming.length - unique.length;
+    setUploadNotice(skipped ? `${skipped} duplicate ${skipped === 1 ? "file" : "files"} skipped. Existing results kept.` : "");
+    const next = unique.map((file) => ({
       id: itemId(file),
       file,
       stage: "idle" as Stage,
@@ -203,14 +219,35 @@ export default function Home() {
     setItems((current) => [...current, ...next]);
   }
 
+  function removeFiles(ids: string[]) {
+    if (processingLock.current) return;
+    const removing = new Set(ids);
+    items.filter((item) => removing.has(item.id)).forEach((item) => loadedKeys.current.delete(fileKey(item.file)));
+    setItems((current) => current.filter((item) => !removing.has(item.id)));
+    setSelectedIds((current) => current.filter((id) => !removing.has(id)));
+    setUploadNotice("");
+  }
+
   function removeItem(id: string) {
-    if (processing) return;
-    setItems((current) => current.filter((item) => item.id !== id));
+    removeFiles([id]);
+  }
+
+  function clearAll() {
+    if (processingLock.current) return;
+    loadedKeys.current.clear();
+    setItems([]);
+    setSelectedIds([]);
+    setUploadNotice("");
+  }
+
+  function toggleSelected(id: string) {
+    setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   }
 
   async function processOne(item: AudioItem) {
+    if (item.stage === "done") return;
     const { id, file } = item;
-    updateItem(id, { error: "", copied: false, segmentText: "" });
+    updateItem(id, { stage: "uploading", error: "", copied: false, segmentText: "Starting" });
     try {
       let chunks = item.chunks;
       if (!chunks) {
@@ -293,12 +330,14 @@ export default function Home() {
   }
 
   async function transcribeAll() {
-    if (processing) return;
-    const queue = items.filter((item) => item.stage !== "done");
+    if (processingLock.current) return;
+    const queue = items.filter((item) => (item.stage === "idle" || item.stage === "error") && (!selectedIds.length || selectedIds.includes(item.id)));
     if (!queue.length) return;
+    processingLock.current = true;
     setProcessing(true);
+    const queuedIds = new Set(queue.map((item) => item.id));
+    setItems((current) => current.map((item) => queuedIds.has(item.id) ? { ...item, stage: "queued", error: "" } : item));
     let cursor = 0;
-
     async function worker() {
       while (true) {
         const index = cursor++;
@@ -306,10 +345,13 @@ export default function Home() {
         await processOne(queue[index]);
       }
     }
-
-    const workerCount = Math.min(MAX_CONCURRENT, queue.length);
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
-    setProcessing(false);
+    try {
+      await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT, queue.length) }, () => worker()));
+    } finally {
+      processingLock.current = false;
+      setProcessing(false);
+      setSelectedIds([]);
+    }
   }
 
   async function copyTranscript(item: AudioItem) {
@@ -364,6 +406,17 @@ export default function Home() {
 
   const completedItems = items.filter((item) => item.transcript);
   const completedCount = items.filter((item) => item.stage === "done").length;
+  const pending = items.filter((item) => (item.stage === "idle" || item.stage === "error") && (!selectedIds.length || selectedIds.includes(item.id)));
+  const groups: { title: string; key: string; stages: Stage[] }[] = [
+    { title: "Processing", key: "active", stages: ["converting", "uploading"] },
+    { title: "Queued", key: "queued", stages: ["queued"] },
+    { title: "Ready to transcribe", key: "ready", stages: ["idle"] },
+    { title: "Needs retry", key: "failed", stages: ["error"] },
+    { title: "Completed", key: "done", stages: ["done"] },
+  ];
+  const activeCount = items.filter((item) => item.stage === "converting" || item.stage === "uploading").length;
+  const waitingCount = items.filter((item) => item.stage === "idle" || item.stage === "queued").length;
+  const failedCount = items.filter((item) => item.stage === "error").length;
   const healthLabel = health.state === "connected"
     ? `API connected${health.latencyMs ? ` · ${health.latencyMs} ms` : ""}`
     : health.state === "checking"
@@ -437,45 +490,61 @@ export default function Home() {
                 addFiles(event.dataTransfer.files);
               }}
             >
-              <span className="uploadIcon">+</span>
-              <strong>{items.length ? `${items.length} file${items.length === 1 ? "" : "s"}` : "Add media"}</strong>
+              <span className="uploadIcon" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 25v5h26v-5M18 24V6m-7 7 7-7 7 7"/><path d="M5 20h4m18 0h4"/></svg></span>
+              <strong>Add media</strong>
               <span className="dropHint">Drop files here or browse</span>
               <span className="formats">MP3 · WAV · M4A · MP4 · MOV · OGG · FLAC · WEBM · more</span>
             </button>
 
+            {uploadNotice && <p className="uploadNotice" role="status">{uploadNotice}</p>}
             {items.length > 0 && (
-              <div className="queueList">
-                {items.map((item) => (
-                  <div className="queueItem fadeItem" key={item.id}>
-                    <div className="queueMain">
-                      <strong>{item.file.name}</strong>
-                      <span>{humanSize(item.file.size)}</span>
-                    </div>
-
-                    <div className="queueStatus">
-                      {item.stage === "idle" && <span>Ready</span>}
-                      {item.stage === "converting" && <span>{isVideoFile(item.file) ? `Extracting audio · ${item.progress}%` : `${item.progress}%`}</span>}
-                      {item.stage === "uploading" && <span>{item.segmentText || "Working"}</span>}
-                      {item.stage === "done" && <span className="successText">Done</span>}
-                      {item.stage === "error" && <span className="errorText">Failed</span>}
-                      {!processing && <button type="button" className="removeButton" onClick={() => removeItem(item.id)} aria-label={`Remove ${item.file.name}`}>×</button>}
-                    </div>
-
-                    {item.stage === "converting" && (
-                      <div className="progressTrack queueProgress">
-                        <div className="progressBar" style={{ width: `${item.progress}%` }} />
-                      </div>
-                    )}
-
-                    {item.error && <div className="queueError">{item.error}</div>}
+              <>
+                <div className="queueSummary" aria-label="File status summary">
+                  <span><strong>{waitingCount}</strong> Waiting</span>
+                  <span className="activeSummary"><strong>{activeCount}</strong> Processing</span>
+                  <span className="successText"><strong>{completedCount}</strong> Done</span>
+                  {failedCount > 0 && <span className="errorText"><strong>{failedCount}</strong> Failed</span>}
+                </div>
+                <div className="queueToolbar">
+                  <label className="selectAll">
+                    <input type="checkbox" checked={selectedIds.length === items.length} disabled={processing} onChange={() => setSelectedIds(selectedIds.length === items.length ? [] : items.map((item) => item.id))} />
+                    {selectedIds.length ? `${selectedIds.length} selected` : "Select all"}
+                  </label>
+                  <div className="queueTools">
+                    <button type="button" disabled={processing || !selectedIds.length} onClick={() => removeFiles(selectedIds)}>Delete selected</button>
+                    <button type="button" disabled={processing} onClick={clearAll}>Clear all</button>
                   </div>
-                ))}
-              </div>
+                </div>
+                <div className="queueList">
+                  {groups.map((group) => {
+                    const entries = items.filter((item) => group.stages.includes(item.stage));
+                    if (!entries.length) return null;
+                    return (
+                      <section className={`queueGroup group-${group.key}`} key={group.key}>
+                        <h3 className="queueGroupTitle"><span>{group.title}</span><span>{entries.length}</span></h3>
+                        {entries.map((item) => (
+                          <div className={`queueItem fadeItem ${selectedIds.includes(item.id) ? "selected" : ""}`} key={item.id}>
+                            <input className="fileCheckbox" type="checkbox" checked={selectedIds.includes(item.id)} disabled={processing} onChange={() => toggleSelected(item.id)} aria-label={`Select ${item.file.name}`} />
+                            <div className="queueMain">
+                              <strong title={item.file.name}>{item.file.name}</strong>
+                              <span>{humanSize(item.file.size)} · {item.stage === "done" ? "Transcribed" : item.stage === "queued" ? "Waiting for worker" : item.stage === "idle" ? "Not started" : item.stage === "converting" ? `Preparing audio · ${item.progress}%` : item.stage === "uploading" ? `${item.segmentText || "Transcribing"} · ${item.progress}%` : "Retry available"}</span>
+                              {(item.stage === "converting" || item.stage === "uploading") && <div className="progressTrack queueProgress" role="progressbar" aria-label={`Progress for ${item.file.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.progress}><div className="progressBar" style={{ width: `${item.progress}%` }} /></div>}
+                              {item.error && <div className="queueError">{item.error}</div>}
+                            </div>
+                            {item.stage === "done" && <span className="fileCheck" aria-label="Completed">✓</span>}
+                            {!processing && <button type="button" className="removeButton" onClick={() => removeItem(item.id)} aria-label={`Remove ${item.file.name}`}>×</button>}
+                          </div>
+                        ))}
+                      </section>
+                    );
+                  })}
+                </div>
+              </>
             )}
-
-            <button className="primaryButton" type="button" disabled={!items.some((item) => item.stage !== "done") || processing} onClick={transcribeAll}>
-              {processing ? "Transcribing" : items.some((item) => item.stage === "error") ? `Resume ${items.filter((item) => item.stage !== "done").length}` : items.some((item) => item.stage !== "done") ? `Transcribe ${items.filter((item) => item.stage !== "done").length}` : items.length ? "All done" : "Transcribe"}
+            <button className="primaryButton" type="button" disabled={!pending.length || processing} onClick={transcribeAll}>
+              {processing ? "Transcribing…" : pending.length ? `${pending.some((item) => item.stage === "error") ? "Process / resume" : "Transcribe"} ${pending.length} ${selectedIds.length ? "selected" : "pending"}` : selectedIds.length ? "No pending files selected" : items.length ? "All done" : "Transcribe"}
             </button>
+            {completedCount > 0 && <p className="queueHint">Completed files are skipped automatically.</p>}
           </section>
         </div>
 
@@ -509,7 +578,7 @@ export default function Home() {
               {completedItems.map((item) => (
                 <section className="resultCard fadeItem" key={`result-${item.id}`}>
                   <div className="resultHeader">
-                    <h2>{item.file.name}{item.stage !== "done" ? " · Partial" : ""}</h2>
+                    <div className="resultIdentity"><span className="resultNumber">{String(items.indexOf(item) + 1).padStart(2, "0")}</span><div className="resultName"><h2>{item.file.name}</h2><span className={item.stage === "done" ? "successText" : ""}>{item.stage === "done" ? "Complete" : "Partial transcript"} · {humanSize(item.file.size)}</span></div></div>
                     <div className="actions">
                       <button type="button" onClick={() => copyTranscript(item)}>{item.copied ? "Copied" : "Copy"}</button>
                       <button type="button" onClick={() => downloadTranscript(item)}>Download</button>
