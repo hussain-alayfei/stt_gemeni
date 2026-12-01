@@ -128,6 +128,10 @@ export default function Home() {
   const [items, setItems] = useState<AudioItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [copyAllStatus, setCopyAllStatus] = useState<"idle" | "copied" | "error">("idle");
+  const copyAllTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(copyAllTimer.current), []);
   const [theme, setTheme] = useState<ThemeMode>("system");
   const [health, setHealth] = useState<HealthInfo>({ state: "checking" });
 
@@ -325,13 +329,29 @@ export default function Home() {
     URL.revokeObjectURL(url);
   }
 
-  function downloadAll() {
-    const completed = items.filter((item) => item.transcript);
-    if (!completed.length) return;
-
-    const combined = completed
+  function combinedTranscripts() {
+    return items.filter((item) => item.transcript)
       .map((item) => `===== ${item.file.name} =====\n\n${item.transcript}`)
       .join("\n\n\n");
+  }
+
+  async function copyAll() {
+    const available = items.filter((item) => item.transcript);
+    if (!available.length) return;
+    const text = available.length === 1 ? available[0].transcript : combinedTranscripts();
+    window.clearTimeout(copyAllTimer.current);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyAllStatus("copied");
+    } catch {
+      setCopyAllStatus("error");
+    }
+    copyAllTimer.current = window.setTimeout(() => setCopyAllStatus("idle"), 2500);
+  }
+
+  function downloadAll() {
+    const combined = combinedTranscripts();
+    if (!combined) return;
 
     const blob = new Blob([combined], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -467,7 +487,13 @@ export default function Home() {
                 <h2>{completedItems.length ? `${completedCount} of ${items.length} complete` : "Transcripts"}</h2>
               </div>
               {completedItems.length > 0 && (
-                <button type="button" className="downloadAllButton" onClick={downloadAll}>Download all</button>
+                <div className="batchActions">
+                  <button type="button" className="downloadAllButton copyAllButton" onClick={copyAll}>
+                    {copyAllStatus === "copied" ? "Copied!" : copyAllStatus === "error" ? "Try again" : "Copy all"}
+                  </button>
+                  <button type="button" className="downloadAllButton" onClick={downloadAll}>Download all</button>
+                  <span className="copyStatus" role="status">{copyAllStatus === "copied" ? "All available transcripts copied" : copyAllStatus === "error" ? "Could not copy transcripts. Please try again." : ""}</span>
+                </div>
               )}
             </div>
 
