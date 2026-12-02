@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import Workspace from "./workspace";
 
 export const metadata: Metadata = {
   title: "Speech to Text",
@@ -35,7 +36,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <meta name="color-scheme" content="light dark" />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body>{children}</body>
+      <body><Workspace />{children}</body>
     </html>
   );
 }
