@@ -3,6 +3,7 @@
 import { memo, useEffect, useRef, useState, type MouseEvent } from "react";
 import { usePathname } from "next/navigation";
 import UsageView from "./usage-view";
+import ParticleField from "./particle-field";
 
 const DIRECT_EXTENSIONS = new Set([
   "wav", "mp3", "aiff", "aif", "aac", "ogg", "flac", "mpeg",
@@ -30,6 +31,7 @@ type AudioItem = {
   transcript: string;
   error: string;
   copied: boolean;
+  copyFailed?: boolean;
   segmentText?: string;
   chunks?: File[];
   completedParts?: string[];
@@ -152,6 +154,7 @@ export default function Workspace() {
   const [items, setItems] = useState<AudioItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [batchIds, setBatchIds] = useState<string[]>([]);
   const processingLock = useRef(false);
   const loadedKeys = useRef(new Set<string>());
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -162,8 +165,12 @@ export default function Workspace() {
   const [uploadNotice, setUploadNotice] = useState("");
   const [copyAllStatus, setCopyAllStatus] = useState<"idle" | "copied" | "error">("idle");
   const copyAllTimer = useRef<number | undefined>(undefined);
+  const copyTimers = useRef(new Map<string, number>());
 
-  useEffect(() => () => window.clearTimeout(copyAllTimer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(copyAllTimer.current);
+    copyTimers.current.forEach((timer) => window.clearTimeout(timer));
+  }, []);
   const [theme, setTheme] = useState<ThemeMode | null>(null);
   const [health, setHealth] = useState<HealthInfo>({ state: "checking" });
 
@@ -386,6 +393,7 @@ export default function Workspace() {
     processingLock.current = true;
     setProcessing(true);
     const queuedIds = new Set(queue.map((item) => item.id));
+    setBatchIds([...queuedIds]);
     setItems((current) => current.map((item) => queuedIds.has(item.id) ? { ...item, stage: "queued", error: "" } : item));
     let cursor = 0;
     async function worker() {
@@ -405,9 +413,17 @@ export default function Workspace() {
 
   async function copyTranscript(item: AudioItem) {
     if (!item.transcript) return;
-    await navigator.clipboard.writeText(item.transcript);
-    updateItem(item.id, { copied: true });
-    window.setTimeout(() => updateItem(item.id, { copied: false }), 1400);
+    window.clearTimeout(copyTimers.current.get(item.id));
+    try {
+      await navigator.clipboard.writeText(item.transcript);
+      updateItem(item.id, { copied: true, copyFailed: false });
+    } catch {
+      updateItem(item.id, { copied: false, copyFailed: true });
+    }
+    copyTimers.current.set(item.id, window.setTimeout(() => {
+      updateItem(item.id, { copied: false, copyFailed: false });
+      copyTimers.current.delete(item.id);
+    }, 2500));
   }
 
   function downloadTranscript(item: AudioItem) {
@@ -455,6 +471,9 @@ export default function Workspace() {
 
   const completedItems = items.filter((item) => item.transcript);
   const completedCount = items.filter((item) => item.stage === "done").length;
+  const batchItems = items.filter((item) => batchIds.includes(item.id));
+  const batchDone = batchItems.filter((item) => item.stage === "done").length;
+  const batchProgress = batchItems.length ? Math.round(batchDone / batchItems.length * 100) : 0;
   const pending = items.filter((item) => (item.stage === "idle" || item.stage === "error") && selectedIds.includes(item.id));
   const groups: { title: string; key: string; stages: Stage[] }[] = [
     { title: "Processing", key: "active", stages: ["converting", "uploading"] },
@@ -478,9 +497,9 @@ export default function Workspace() {
       <header className="topbar">
         <div className="brandArea">
           <div className="brand">Speech to Text</div>
-          <div className={`healthStatus ${health.state}`} title="Backend API connection">
+          <div className={`healthStatus ${health.state}`} title={healthLabel} aria-label={healthLabel}>
             <span className="statusDot" />
-            <span>{healthLabel}</span>
+            <span>{health.state === "connected" ? "Connected" : health.state === "checking" ? "Checking" : "Offline"}{health.state === "connected" && health.latencyMs !== undefined && <span className="healthLatency"> · {health.latencyMs} ms</span>}</span>
           </div>
         </div>
 
@@ -609,8 +628,8 @@ export default function Workspace() {
               {completedItems.length > 0 && (
                 <div className="batchActions">
                   <button type="button" className="downloadAllButton" onClick={downloadAll}>Download all</button>
-                  <button type="button" className="downloadAllButton copyAllButton" onClick={copyAll}>
-                    {copyAllStatus === "copied" ? "Copied!" : copyAllStatus === "error" ? "Try again" : "Copy all"}
+                  <button type="button" className="downloadAllButton copyAllButton" data-copy-state={copyAllStatus} onClick={copyAll}>
+                    {copyAllStatus === "copied" ? <><span aria-hidden="true">✓</span> Copied</> : copyAllStatus === "error" ? "Try again" : "Copy all"}
                   </button>
                   <span className="copyStatus" role="status">{copyAllStatus === "copied" ? "All available transcripts copied" : copyAllStatus === "error" ? "Could not copy transcripts. Please try again." : ""}</span>
                 </div>
@@ -620,19 +639,22 @@ export default function Workspace() {
             {!completedItems.length && (
               <div className="emptyState">
                 {processing ? (
-                  <div className="emptyProcessing" role="status"><ProcessingLoader /><strong>Processing media</strong><span>{completedCount} of {items.length} files completed</span></div>
+                  <div className="particleProcessing" role="status">
+                    <ParticleField active={!showUsage} />
+                    <div className="particleCaption"><div><strong>Transcribing audio</strong><span>{batchDone} of {batchItems.length} files complete</span></div><span className="particlePercent" title="Percentage of files completed">{batchProgress}%</span></div>
+                  </div>
                 ) : "Transcripts appear here."}
               </div>
             )}
 
-            {processing && completedItems.length > 0 && <div className="processingStatus" role="status"><ProcessingLoader small /><span>Transcribing · {completedCount} of {items.length} complete</span></div>}
+            {processing && completedItems.length > 0 && <div className="processingStatus compactParticleStatus" role="status"><ParticleField active={!showUsage} compact /><span>Transcribing · {batchDone} of {batchItems.length} files complete</span><span className="compactPercent">{batchProgress}%</span></div>}
             <div className="resultsList">
               {completedItems.map((item) => (
                 <section className="resultCard fadeItem" key={`result-${item.id}`}>
                   <div className="resultHeader">
                     <div className="resultIdentity"><span className="resultNumber">{String(items.indexOf(item) + 1).padStart(2, "0")}</span><div className="resultName"><h2><bdi>{item.file.name}</bdi></h2><span className={item.stage === "done" ? "successText" : ""}>{item.stage === "done" ? "Complete" : "Partial transcript"} · {humanSize(item.file.size)}</span></div></div>
                     <div className="actions">
-                      <button type="button" onClick={() => copyTranscript(item)}>{item.copied ? "Copied" : "Copy"}</button>
+                      <button type="button" className="copyOneButton" data-copy-state={item.copied ? "copied" : item.copyFailed ? "error" : "idle"} onClick={() => copyTranscript(item)}>{item.copied ? <><span aria-hidden="true">✓</span> Copied</> : item.copyFailed ? "Try again" : "Copy"}</button>
                       <button type="button" onClick={() => downloadTranscript(item)}>Download</button>
                     </div>
                   </div>
