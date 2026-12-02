@@ -421,3 +421,38 @@ html { scrollbar-gutter:stable; }
  .historyActions { gap:4px; }
  .historyActions .secondaryButton { padding:6px; font-size:10px; }
 }
+
+/* Refined compact masthead and branded processing motion. */
+.persistentShell { padding-top:14px; }
+.persistentShell .topbar { min-height:36px; padding-bottom:9px; gap:10px; }
+.persistentShell .brandArea { flex-wrap:nowrap; gap:8px; }
+.persistentShell .brand { font-size:16px; }
+.persistentShell .healthStatus { font-size:10px; gap:5px; font-variant-numeric:tabular-nums; }
+.persistentShell .statusDot { width:5px; height:5px; }
+.persistentShell .pageNav { padding:0; gap:12px; border:0; background:transparent; border-radius:0; }
+.persistentShell .pageNav .navLink { min-width:0; min-height:33px; font-size:13px; padding:8px 13px; border-bottom:2px solid transparent; border-radius:0; }
+.persistentShell .pageNav .navLink.active { color:var(--accent); border-bottom-color:var(--accent); background:transparent; box-shadow:none; }
+.persistentShell .themeSwitch { padding:2px; }
+.persistentShell .themeSwitch button { padding:5px 8px; font-size:11px; }
+.persistentShell .intro { padding:18px 0 15px; }
+.persistentShell .intro h1 { font-size:30px; }
+.persistentShell .resultsPanel { min-height:min(560px,calc(100dvh - 150px)); max-height:calc(100dvh - 112px); }
+.persistentShell .emptyState { min-height:0; }
+.copyAllButton,.copyOneButton { display:inline-flex; justify-content:center; align-items:center; gap:4px; transition:background-color 140ms ease,color 140ms ease,border-color 140ms ease; white-space:nowrap; }
+.copyAllButton { min-width:80px; }
+.copyOneButton { min-width:72px; }
+.persistentShell button[data-copy-state="copied"],.persistentShell button[data-copy-state="copied"]:hover { background:#356b51; border-color:#356b51; color:#fff; }
+html[data-theme="dark"] .persistentShell button[data-copy-state="copied"],html[data-theme="dark"] .persistentShell button[data-copy-state="copied"]:hover { background:#a7c9ad; border-color:#a7c9ad; color:#192b20; }
+.persistentShell button[data-copy-state="error"] { color:var(--danger); }
+.particleProcessing { width:min(100%,440px); padding:8px 18px; }
+.particleField { display:block; width:100%; height:auto; aspect-ratio:1.55; color:var(--accent); }
+.particleCaption { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:6px 8px; }
+.particleCaption strong { display:block; color:var(--text); font-weight:500; font-size:13px; }
+.particleCaption div > span { display:block; font-size:11px; color:var(--muted); margin-top:4px; }
+.particlePercent { font:400 24px/1 Georgia,"Times New Roman",serif; color:var(--accent); font-variant-numeric:tabular-nums; }
+.particleFieldCompact { width:90px; height:34px; flex:0 0 90px; aspect-ratio:auto; }
+.compactParticleStatus { gap:8px; padding:5px 0; }
+.compactPercent { margin-left:auto; color:var(--accent); font-variant-numeric:tabular-nums; }
+@media(max-width:1050px) { .persistentShell .brandArea { flex-wrap:wrap; } .persistentShell .healthLatency { display:none; } }
+@media(max-width:850px) { .persistentShell .topbar { gap:4px 10px; } .persistentShell .pageNav { grid-row:2; } .persistentShell .resultsPanel { min-height:300px; max-height:none; } .persistentShell .emptyState { min-height:200px; } }
+@media(max-width:480px) { .persistentShell .brandArea { flex-direction:column; align-items:flex-start; gap:2px; } .persistentShell .pageNav { width:auto; } .persistentShell .pageNav .navLink { padding:7px 16px; } .persistentShell .intro h1 { font-size:26px; } .particleProcessing { padding:4px; } .particleFieldCompact { width:55px; flex-basis:55px; } }
