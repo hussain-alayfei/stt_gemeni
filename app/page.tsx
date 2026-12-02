@@ -92,14 +92,8 @@ function applyTheme(mode: ThemeMode) {
   document.documentElement.style.colorScheme = resolved;
 }
 
-function WaveLoader() {
-  return (
-    <span className="waveLoader" aria-hidden="true">
-      {Array.from({ length: 5 }).map((_, index) => (
-        <span key={index} style={{ animationDelay: `${index * 90}ms` }} />
-      ))}
-    </span>
-  );
+function ProcessingLoader({ small = false }: { small?: boolean }) {
+  return <span className={`processingLoader${small ? " processingLoaderSmall" : ""}`} aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="19" className="loaderTrack"/><path d="M24 5a19 19 0 0 1 19 19" className="loaderArc"/><path d="M24 43A19 19 0 0 1 5 24" className="loaderArcSecondary"/></svg></span>;
 }
 
 function recordUsage(fileName: string, usage?: UsagePayload) {
@@ -135,6 +129,10 @@ export default function Home() {
   const processingLock = useRef(false);
   const loadedKeys = useRef(new Set<string>());
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = selectedIds.length > 0 && selectedIds.length < items.length;
+  }, [selectedIds.length, items.length]);
   const [uploadNotice, setUploadNotice] = useState("");
   const [copyAllStatus, setCopyAllStatus] = useState<"idle" | "copied" | "error">("idle");
   const copyAllTimer = useRef<number | undefined>(undefined);
@@ -163,10 +161,16 @@ export default function Home() {
 
   useEffect(() => {
     let active = true;
+    let inFlight = false;
+    let lastCheck = 0;
+    const controller = new AbortController();
 
     async function checkHealth() {
+      if (!active || inFlight || document.hidden || Date.now() - lastCheck < 60_000) return;
+      inFlight = true;
+      lastCheck = Date.now();
       try {
-        const response = await fetch("/api/health", { cache: "no-store" });
+        const response = await fetch("/api/health", { signal: controller.signal });
         const data = await response.json();
         if (!active) return;
         setHealth({
@@ -175,19 +179,32 @@ export default function Home() {
         });
       } catch {
         if (active) setHealth({ state: "error" });
+      } finally {
+        inFlight = false;
       }
     }
 
-    checkHealth();
+    void checkHealth();
     const timer = window.setInterval(checkHealth, 60_000);
+    document.addEventListener("visibilitychange", checkHealth);
     return () => {
       active = false;
+      controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkHealth);
     };
   }, []);
 
   function updateItem(id: string, patch: Partial<AudioItem>) {
-    setItems((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
+    setItems((current) => {
+      const index = current.findIndex((item) => item.id === id);
+      if (index < 0) return current;
+      const item = current[index];
+      if ((Object.keys(patch) as (keyof AudioItem)[]).every((key) => Object.is(item[key], patch[key]))) return current;
+      const next = current.slice();
+      next[index] = { ...item, ...patch };
+      return next;
+    });
   }
 
   function addFiles(fileList: FileList | File[]) {
@@ -216,7 +233,12 @@ export default function Home() {
       splitsUsed: 0,
     }));
 
+    if (!next.length) return;
     setItems((current) => [...current, ...next]);
+    setSelectedIds((current) => [...current, ...next.map((item) => item.id)]);
+    // Load only the processing code that the newly added files need.
+    void import("./transcription-client").catch(() => undefined);
+    if (unique.some(needsConversion)) void import("./media-processing").catch(() => undefined);
   }
 
   function removeFiles(ids: string[]) {
@@ -320,6 +342,7 @@ export default function Home() {
         progress: 100,
         chunks: undefined,
       });
+      setSelectedIds((current) => current.filter((value) => value !== id));
     } catch (err) {
       updateItem(id, {
         stage: "error",
@@ -331,7 +354,7 @@ export default function Home() {
 
   async function transcribeAll() {
     if (processingLock.current) return;
-    const queue = items.filter((item) => (item.stage === "idle" || item.stage === "error") && (!selectedIds.length || selectedIds.includes(item.id)));
+    const queue = items.filter((item) => (item.stage === "idle" || item.stage === "error") && selectedIds.includes(item.id));
     if (!queue.length) return;
     processingLock.current = true;
     setProcessing(true);
@@ -350,7 +373,6 @@ export default function Home() {
     } finally {
       processingLock.current = false;
       setProcessing(false);
-      setSelectedIds([]);
     }
   }
 
@@ -406,7 +428,7 @@ export default function Home() {
 
   const completedItems = items.filter((item) => item.transcript);
   const completedCount = items.filter((item) => item.stage === "done").length;
-  const pending = items.filter((item) => (item.stage === "idle" || item.stage === "error") && (!selectedIds.length || selectedIds.includes(item.id)));
+  const pending = items.filter((item) => (item.stage === "idle" || item.stage === "error") && selectedIds.includes(item.id));
   const groups: { title: string; key: string; stages: Stage[] }[] = [
     { title: "Processing", key: "active", stages: ["converting", "uploading"] },
     { title: "Queued", key: "queued", stages: ["queued"] },
@@ -507,7 +529,7 @@ export default function Home() {
                 </div>
                 <div className="queueToolbar">
                   <label className="selectAll">
-                    <input type="checkbox" checked={selectedIds.length === items.length} disabled={processing} onChange={() => setSelectedIds(selectedIds.length === items.length ? [] : items.map((item) => item.id))} />
+                    <input ref={selectAllRef} type="checkbox" checked={selectedIds.length === items.length} disabled={processing} onChange={() => setSelectedIds(selectedIds.length === items.length ? [] : items.map((item) => item.id))} />
                     {selectedIds.length ? `${selectedIds.length} selected` : "Select all"}
                   </label>
                   <div className="queueTools">
@@ -542,7 +564,7 @@ export default function Home() {
               </>
             )}
             <button className="primaryButton" type="button" disabled={!pending.length || processing} onClick={transcribeAll}>
-              {processing ? "Transcribing…" : pending.length ? `${pending.some((item) => item.stage === "error") ? "Process / resume" : "Transcribe"} ${pending.length} ${selectedIds.length ? "selected" : "pending"}` : selectedIds.length ? "No pending files selected" : items.length ? "All done" : "Transcribe"}
+              {processing ? <span className="buttonProcessing"><ProcessingLoader small />Transcribing…</span> : pending.length ? `${pending.some((item) => item.stage === "error") ? "Process / resume" : "Transcribe"} ${pending.length} selected` : items.some((item) => item.stage === "idle" || item.stage === "error") ? "Select files to transcribe" : items.length ? "All done" : "Transcribe"}
             </button>
             {completedCount > 0 && <p className="queueHint">Completed files are skipped automatically.</p>}
           </section>
@@ -557,10 +579,10 @@ export default function Home() {
               </div>
               {completedItems.length > 0 && (
                 <div className="batchActions">
+                  <button type="button" className="downloadAllButton" onClick={downloadAll}>Download all</button>
                   <button type="button" className="downloadAllButton copyAllButton" onClick={copyAll}>
                     {copyAllStatus === "copied" ? "Copied!" : copyAllStatus === "error" ? "Try again" : "Copy all"}
                   </button>
-                  <button type="button" className="downloadAllButton" onClick={downloadAll}>Download all</button>
                   <span className="copyStatus" role="status">{copyAllStatus === "copied" ? "All available transcripts copied" : copyAllStatus === "error" ? "Could not copy transcripts. Please try again." : ""}</span>
                 </div>
               )}
@@ -569,11 +591,12 @@ export default function Home() {
             {!completedItems.length && (
               <div className="emptyState">
                 {processing ? (
-                  <div className="emptyProcessing"><WaveLoader /><span>Processing media</span></div>
+                  <div className="emptyProcessing" role="status"><ProcessingLoader /><strong>Processing media</strong><span>{completedCount} of {items.length} files completed</span></div>
                 ) : "Transcripts appear here."}
               </div>
             )}
 
+            {processing && completedItems.length > 0 && <div className="processingStatus" role="status"><ProcessingLoader small /><span>Transcribing · {completedCount} of {items.length} complete</span></div>}
             <div className="resultsList">
               {completedItems.map((item) => (
                 <section className="resultCard fadeItem" key={`result-${item.id}`}>
