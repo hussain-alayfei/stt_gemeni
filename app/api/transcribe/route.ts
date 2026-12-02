@@ -1,8 +1,4 @@
 import { GoogleGenAI } from "@google/genai";
-import { randomUUID } from "node:crypto";
-import { unlink, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -58,7 +54,6 @@ export async function POST(request: Request) {
     );
   }
 
-  let tempPath = "";
   let uploadedName = "";
   let client: GoogleGenAI | null = null;
 
@@ -82,16 +77,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const extension = getExtension(file.name).replace(/[^a-z0-9]/g, "") || "mp3";
     const mimeType = getMimeType(file);
-    tempPath = path.join(os.tmpdir(), `${randomUUID()}.${extension}`);
-
-    const bytes = Buffer.from(await file.arrayBuffer());
-    await writeFile(tempPath, bytes);
 
     client = new GoogleGenAI({ apiKey });
     const audioFile = await client.files.upload({
-      file: tempPath,
+      file,
       config: { mimeType },
     });
 
@@ -173,9 +163,6 @@ export async function POST(request: Request) {
       },
     );
   } finally {
-    if (tempPath) {
-      await unlink(tempPath).catch(() => undefined);
-    }
     if (client && uploadedName) {
       await client.files.delete({ name: uploadedName }).catch(() => undefined);
     }
