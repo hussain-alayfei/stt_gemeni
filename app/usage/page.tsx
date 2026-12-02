@@ -127,7 +127,7 @@ export default function UsagePage() {
 
   function saveBalance() {
     const amount = Number(balanceInput);
-    if (!Number.isFinite(amount) || amount < 0) return;
+    if (!balanceInput.trim() || !Number.isFinite(amount) || amount < 0) return;
     const next = { amount, setAt: new Date().toISOString() };
     localStorage.setItem(BALANCE_KEY, JSON.stringify(next));
     setBalance(next);
@@ -139,7 +139,7 @@ export default function UsagePage() {
     setEntries([]);
   }
 
-  const recent = [...entries].reverse().slice(0, 20);
+  const recent = useMemo(() => entries.slice(-20).reverse(), [entries]);
 
   return (
     <main className="shell usageShell">
@@ -171,89 +171,40 @@ export default function UsagePage() {
 
       <section className="intro usageIntro">
         <h1>Usage</h1>
-        <p>Cost and token usage from successful transcriptions made in this browser.</p>
+        <p>See what you have spent and your estimated remaining credit.</p>
       </section>
 
-      <section className="usageGrid">
+      <section className="usageGrid" aria-label="Usage overview">
         <article className="metricCard">
-          <span>Tracked spend</span>
+          <span>Estimated remaining</span>
+          <strong>{remaining === null ? "—" : money(remaining)}</strong>
+          <small>{balance ? "Based on your saved credit" : "Set credit below"}</small>
+        </article>
+        <article className="metricCard">
+          <span>Total tracked spend</span>
           <strong>{money(totals.spend, true)}</strong>
-          <small>Since usage tracking started</small>
+          <small>Recorded on this browser</small>
         </article>
         <article className="metricCard">
-          <span>Requests</span>
+          <span>API requests</span>
           <strong>{number(totals.requests)}</strong>
-          <small>Successful transcriptions</small>
-        </article>
-        <article className="metricCard">
-          <span>Input tokens</span>
-          <strong>{number(totals.inputTokens)}</strong>
-          <small>Audio input</small>
-        </article>
-        <article className="metricCard">
-          <span>Output tokens</span>
-          <strong>{number(totals.outputTokens)}</strong>
-          <small>Text output</small>
+          <small>Includes recorded retries</small>
         </article>
       </section>
 
-      <section className="usageColumns">
-        <article className="usagePanel balancePanel">
-          <div className="usagePanelHeader">
-            <div>
-              <span className="resultLabel">Balance tracker</span>
-              <h2>{remaining === null ? "Set your current balance" : `${money(remaining)} remaining`}</h2>
-            </div>
-          </div>
-
-          <div className="balanceProgress" aria-label="Tracked balance used">
-            <span style={{ width: `${usedPercent}%` }} />
-          </div>
-
-          <div className="balanceStats">
-            <div><span>Starting snapshot</span><strong>{balance ? money(balance.amount) : "—"}</strong></div>
-            <div><span>Spent since snapshot</span><strong>{balance ? money(spendSinceBalance, true) : "—"}</strong></div>
-          </div>
-
+      <section className="usagePanel balancePanel">
+        <div className="usagePanelHeader">
+          <div><h2>Credit tracker</h2><p className="usageNote">{balance ? `${money(spendSinceBalance, true)} spent since your last credit update` : "Add your actual credit to estimate what remains."}</p></div>
+        </div>
+        {balance && <div className="balanceProgress" aria-label="Estimated credit used"><span style={{ width: `${usedPercent}%` }} /></div>}
+        <details className="usageDetails" open={balance === null ? true : undefined}>
+          <summary>Update credit / balance</summary>
           <div className="balanceForm">
-            <label htmlFor="balance">Current available credit</label>
-            <div>
-              <span>$</span>
-              <input
-                id="balance"
-                inputMode="decimal"
-                type="number"
-                min="0"
-                step="0.01"
-                placeholder="4.90"
-                value={balanceInput}
-                onChange={(event) => setBalanceInput(event.target.value)}
-              />
-              <button type="button" onClick={saveBalance}>Set from now</button>
-            </div>
+            <label htmlFor="balance">Available credit from your billing account</label>
+            <div><span>$</span><input id="balance" inputMode="decimal" type="number" min="0" step="0.01" placeholder="4.90" value={balanceInput} onChange={(event) => setBalanceInput(event.target.value)} /><button type="button" onClick={saveBalance}>Save credit</button></div>
           </div>
-
-          <p className="usageNote">
-            Set this to the official available credit shown in your billing account. From that moment, this page subtracts the exact tracked cost of this app's successful requests.
-          </p>
-        </article>
-
-        <article className="usagePanel pricingPanel">
-          <div className="usagePanelHeader">
-            <div>
-              <span className="resultLabel">Cost basis</span>
-              <h2>Current transcription pricing</h2>
-            </div>
-          </div>
-          <div className="pricingRows">
-            <div><span>Input</span><strong>$2.00 / 1M tokens</strong></div>
-            <div><span>Output</span><strong>$12.00 / 1M tokens</strong></div>
-            <div><span>Typical combined rate</span><strong>≈ $0.005 / min</strong></div>
-          </div>
-          <p className="usageNote">
-            Request cost is calculated from the token usage returned by the transcription API. The per-minute figure is only a pricing reference.
-          </p>
-        </article>
+          <p className="usageNote">This starts a new local estimate from the amount you enter.</p>
+        </details>
       </section>
 
       <section className="usagePanel historyPanel">
@@ -272,8 +223,7 @@ export default function UsagePage() {
                 <tr>
                   <th>File</th>
                   <th>Time</th>
-                  <th>Input</th>
-                  <th>Output</th>
+ 
                   <th>Cost</th>
                 </tr>
               </thead>
@@ -282,8 +232,7 @@ export default function UsagePage() {
                   <tr key={entry.id}>
                     <td title={entry.fileName}>{entry.fileName}</td>
                     <td>{new Date(entry.createdAt).toLocaleString()}</td>
-                    <td>{number(entry.inputTokens)}</td>
-                    <td>{number(entry.outputTokens + entry.thoughtTokens)}</td>
+ 
                     <td>{money(entry.costUsd, true)}</td>
                   </tr>
                 ))}
@@ -295,9 +244,12 @@ export default function UsagePage() {
         )}
       </section>
 
-      <p className="usageDisclaimer">
-        This is an app-level tracker stored in this browser. It cannot read the provider's authoritative prepaid balance, other apps' usage, or activity from another device.
-      </p>
+      <details className="usageDetails">
+        <summary>Technical details · tokens and pricing</summary>
+        <p className="usageNote">Input: {number(totals.inputTokens)} tokens · Output and reasoning: {number(totals.outputTokens)} tokens · Total: {number(totals.totalTokens)}</p>
+        <p className="usageNote">App cost basis: $2 / million input tokens and $12 / million output tokens.</p>
+      </details>
+      <p className="usageDisclaimer">Local estimates only, not the official Gemini billing balance. Other devices, apps and unrecorded requests are not included.</p>
     </main>
   );
 }
