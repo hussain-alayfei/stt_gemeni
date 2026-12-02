@@ -4,7 +4,19 @@ export const dynamic = "force-dynamic";
 const MODEL = "gemini-3.5-transcribe";
 const MODEL_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}`;
 
+let cached: { payload: { ok: true; status: string; latencyMs: number }; expires: number } | undefined;
+let pending: Promise<Response> | undefined;
+
 export async function GET() {
+  if (cached && Date.now() < cached.expires) return Response.json(cached.payload, { headers: { "Cache-Control": "private, max-age=30" } });
+  if (!pending) {
+    pending = checkHealth().finally(() => { pending = undefined; });
+  }
+  const response = await pending;
+  return response.clone();
+}
+
+async function checkHealth() {
   const started = Date.now();
   const apiKey = process.env.GEMINI_API_KEY;
 
@@ -39,10 +51,9 @@ export async function GET() {
       );
     }
 
-    return Response.json(
-      { ok: true, status: "connected", latencyMs },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    const payload = { ok: true as const, status: "connected", latencyMs };
+    cached = { payload, expires: Date.now() + 30_000 };
+    return Response.json(payload, { headers: { "Cache-Control": "private, max-age=30" } });
   } catch (error) {
     return Response.json(
       {
