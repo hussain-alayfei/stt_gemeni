@@ -14,6 +14,7 @@ export default memo(function ParticleField({ active, compact = false }: { active
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0, last = -Infinity, width = 0, height = 0, visible = !document.hidden;
     let color = "#a4bfa8";
+    let spacing = 12;
     let points: { x: number; y: number; nx: number; ny: number; edge: number }[] = [];
 
     function resize() {
@@ -25,15 +26,16 @@ export default memo(function ParticleField({ active, compact = false }: { active
       canvas!.height = Math.round(height * ratio);
       ctx!.setTransform(ratio, 0, 0, ratio, 0, 0);
       color = getComputedStyle(canvas!).color;
-      const cols = compact ? 13 : 32;
-      const rows = compact ? 5 : 21;
+      const cols = compact ? 13 : Math.max(12, Math.min(64, Math.round(width / 13)));
+      const rows = compact ? 5 : Math.max(8, Math.min(44, Math.round(height / 13)));
+      spacing = Math.min(width / cols, height / rows);
       points = [];
       for (let row = 0; row < rows; row++) {
         for (let col = 0; col < cols; col++) {
           const nx = col / (cols - 1) * 2 - 1;
           const ny = row / (rows - 1) * 2 - 1;
-          const edge = Math.max(0.07, (1 - Math.pow(Math.abs(nx), 3.2)) * (1 - Math.pow(Math.abs(ny), 3.2)));
-          points.push({ x: width * (.06 + .88 * col / (cols - 1)), y: height * (.08 + .84 * row / (rows - 1)), nx, ny, edge });
+          const edge = compact ? Math.max(.07, (1 - Math.pow(Math.abs(nx), 3.2)) * (1 - Math.pow(Math.abs(ny), 3.2))) : .72 + .28 * (1 - Math.abs(nx) * Math.abs(ny));
+          points.push({ x: width * ((col + .5) / cols), y: height * ((row + .5) / rows), nx, ny, edge });
         }
       }
       draw(0);
@@ -47,15 +49,15 @@ export default memo(function ParticleField({ active, compact = false }: { active
       const aY = .35 * Math.cos(seconds * .46);
       const bX = -.52 * Math.cos(seconds * .40);
       const bY = .33 * Math.sin(seconds * .53);
-      const spacing = Math.min(width / (compact ? 13 : 32), height / (compact ? 5 : 21));
+
       for (const p of points) {
         const dx = p.nx - aX, dy = p.ny - aY;
         const ex = p.nx - bX, ey = p.ny - bY;
         const halo = Math.exp(-3.5 * (dx * dx + dy * dy)) + .68 * Math.exp(-4.6 * (ex * ex + ey * ey));
         const ripple = .5 + .5 * Math.sin(9 * Math.hypot(dx, dy) - seconds * 2.3 + p.nx * 1.5);
-        const energy = Math.min(1, (.12 + .76 * halo) * (.55 + .45 * ripple)) * p.edge;
-        const radius = Math.max(.35, spacing * (.045 + .23 * energy));
-        ctx!.globalAlpha = Math.min(.95, .07 + .88 * energy);
+        const energy = Math.min(1, (compact ? .12 + .76 * halo : .28 + .67 * halo) * (.55 + .45 * ripple)) * p.edge;
+        const radius = Math.max(.45, spacing * (.065 + .20 * energy));
+        ctx!.globalAlpha = Math.min(.95, (compact ? .07 : .18) + .82 * energy);
         ctx!.beginPath();
         ctx!.arc(p.x, p.y, radius, 0, Math.PI * 2);
         ctx!.fill();
