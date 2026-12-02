@@ -27,8 +27,40 @@ function money(value: number, compact = false) {
   return `$${value.toFixed(2)}`;
 }
 
+const numberFormat = new Intl.NumberFormat("en-US");
+const dayFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
 function number(value: number) {
-  return new Intl.NumberFormat("en-US").format(value);
+  return numberFormat.format(value);
+}
+
+function localDay(date: Date) {
+  if (!Number.isFinite(date.getTime())) return "unknown";
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+type UsageDay = { key: string; title: string; entries: UsageEntry[]; spend: number };
+function groupUsage(entries: UsageEntry[]): UsageDay[] {
+  const days = new Map<string, UsageDay>();
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const todayKey = localDay(today);
+  const yesterdayKey = localDay(yesterday);
+  const sorted = entries.slice().sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+  for (const entry of sorted) {
+    const date = new Date(entry.createdAt);
+    const key = localDay(date);
+    let day = days.get(key);
+    if (!day) {
+      const label = key === "unknown" ? "Unknown date" : dayFormat.format(date);
+      const title = key === todayKey ? `Today · ${label}` : key === yesterdayKey ? `Yesterday · ${label}` : label;
+      day = { key, title, entries: [], spend: 0 };
+      days.set(key, day);
+    }
+    day.entries.push(entry);
+    day.spend += entry.costUsd || 0;
+  }
+  return [...days.values()];
 }
 
 function loadUsage(): UsageEntry[] {
@@ -57,6 +89,8 @@ function UsageView({ active }: { active: boolean }) {
   const [entries, setEntries] = useState<UsageEntry[]>([]);
   const [balance, setBalance] = useState<BalanceSnapshot | null>(null);
   const [balanceInput, setBalanceInput] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!active) return;
@@ -124,9 +158,15 @@ function UsageView({ active }: { active: boolean }) {
     if (!window.confirm("Clear the locally tracked usage history?")) return;
     localStorage.removeItem(USAGE_KEY);
     setEntries([]);
+    setExpandedDays({});
   }
 
-  const recent = useMemo(() => entries.slice(-20).reverse(), [entries]);
+  const days = useMemo(() => groupUsage(entries), [entries]);
+  const dayIsOpen = (key: string, index: number) => expandedDays[key] ?? index === 0;
+  const allCollapsed = days.every((day, index) => !dayIsOpen(day.key, index));
+  function toggleAllDays() {
+    setExpandedDays(Object.fromEntries(days.map((day) => [day.key, allCollapsed])));
+  }
 
   return (
     <>
@@ -172,37 +212,53 @@ function UsageView({ active }: { active: boolean }) {
         <div className="usagePanelHeader historyHeader">
           <div>
             <span className="resultLabel">History</span>
-            <h2>Recent requests</h2>
+            <h2>Request history</h2>
+            <span className="historySubtitle">{number(entries.length)} requests · {number(days.length)} days</span>
           </div>
-          {entries.length > 0 && <button className="secondaryButton" type="button" onClick={clearHistory}>Clear local history</button>}
+          <div className="historyActions">
+            {entries.length > 0 && <button className="secondaryButton" type="button" onClick={clearHistory}>Clear local history</button>}
+            <button className="secondaryButton" type="button" aria-expanded={historyOpen} aria-controls="request-history-body" onClick={() => setHistoryOpen((open) => !open)}>{historyOpen ? "Collapse" : "Expand"}</button>
+          </div>
         </div>
 
-        {recent.length ? (
-          <div className="usageTableWrap">
-            <table className="usageTable">
-              <thead>
-                <tr>
-                  <th>File</th>
-                  <th>Time</th>
- 
-                  <th>Cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recent.map((entry) => (
-                  <tr key={entry.id}>
-                    <td title={entry.fileName}>{entry.fileName}</td>
-                    <td>{new Date(entry.createdAt).toLocaleString()}</td>
- 
-                    <td>{money(entry.costUsd, true)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="usageEmpty">No tracked requests yet. New successful transcriptions will appear here.</div>
-        )}
+        <div id="request-history-body" hidden={!historyOpen}>
+          {days.length ? (
+            <>
+              <div className="historyTools"><span>Grouped by local date</span><button type="button" onClick={toggleAllDays}>{allCollapsed ? "Expand all days" : "Collapse all days"}</button></div>
+              <div className="historyScroll" tabIndex={0} role="region" aria-label="Scrollable daily request history">
+                {days.map((day, index) => {
+                  const open = dayIsOpen(day.key, index);
+                  return (
+                    <section className="historyDay" key={day.key}>
+                      <h3 className="historyDayHeading">
+                        <button className="historyDayToggle" type="button" aria-expanded={open} aria-controls={`day-${day.key}`} onClick={() => setExpandedDays((current) => ({ ...current, [day.key]: !open }))}>
+                          <span className="dayChevron" aria-hidden="true">›</span>
+                          <span className="dayTitle">{day.title}</span>
+                          <span className="dayCount">{number(day.entries.length)} {day.entries.length === 1 ? "request" : "requests"}</span>
+                          <span className="daySpend">{money(day.spend, true)}</span>
+                        </button>
+                      </h3>
+                      <div id={`day-${day.key}`} hidden={!open}>
+                        {open && <div className="usageTableWrap">
+                          <table className="usageTable dayTable">
+                            <thead><tr><th scope="col">File</th><th scope="col">Time</th><th scope="col">Cost</th></tr></thead>
+                            <tbody>{day.entries.map((entry) => (
+                              <tr key={entry.id}>
+                                <td title={entry.fileName}><bdi>{entry.fileName}</bdi></td>
+                                <td>{Number.isFinite(Date.parse(entry.createdAt)) ? timeFormat.format(new Date(entry.createdAt)) : "—"}</td>
+                                <td>{money(entry.costUsd || 0, true)}</td>
+                              </tr>
+                            ))}</tbody>
+                          </table>
+                        </div>}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            </>
+          ) : <div className="usageEmpty">No tracked requests yet. New transcriptions will appear here.</div>}
+        </div>
       </section>
 
       <details className="usageDetails">
