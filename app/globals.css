@@ -57,7 +57,7 @@ button:focus-visible, .dropzone:focus-visible, a:focus-visible, input:focus-visi
   width: min(1240px, calc(100% - 40px));
   margin: 0 auto;
   padding: 24px 0 28px;
-  animation: pageFade 280ms ease-out both;
+
 }
 
 .topbar {
@@ -366,3 +366,8 @@ html[data-theme="dark"] .primaryButton { color:#19251d; }
 .usageShell .usageDisclaimer { text-align:left; }
 @media(max-width:550px) { .usageShell .usageGrid { grid-template-columns:1fr; } .usageShell .metricCard + .metricCard { border-left:0; border-top:1px solid var(--border); } .usageShell .usageTable { min-width:370px; } }
 @media(prefers-reduced-motion:reduce) { .processingLoader svg { animation:none; } }
+
+/* A single mounted shell; only the selected view participates in layout. */
+.appView[hidden] { display:none !important; }
+html { scrollbar-gutter:stable; }
+.persistentShell .fadeItem { animation:none; }
