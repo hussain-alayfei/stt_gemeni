@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { memo, useEffect, useRef, useState, type MouseEvent } from "react";
 import { usePathname } from "next/navigation";
 import UsageView from "./usage-view";
 
@@ -93,6 +93,23 @@ function applyTheme(mode: ThemeMode) {
   document.documentElement.dataset.theme = resolved;
   document.documentElement.style.colorScheme = resolved;
 }
+
+// Let each paragraph choose its own base direction without modifying copied text.
+function paragraphDirection(text: string): "rtl" | "ltr" | "auto" {
+  let rtl = 0;
+  let ltr = 0;
+  for (const letter of text.match(/\p{Letter}/gu) || []) {
+    if (/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(letter)) rtl++;
+    else ltr++;
+  }
+  return rtl || ltr ? (rtl > ltr ? "rtl" : "ltr") : "auto";
+}
+
+const TranscriptText = memo(function TranscriptText({ text }: { text: string }) {
+  return <div className="transcript">{text.split(/\r\n|\r|\n/).map((line, index) => (
+    <div className="transcriptLine" dir={paragraphDirection(line)} key={index}>{line || "\u00a0"}</div>
+  ))}</div>;
+});
 
 function ProcessingLoader({ small = false }: { small?: boolean }) {
   return <span className={`processingLoader${small ? " processingLoaderSmall" : ""}`} aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="19" className="loaderTrack"/><path d="M24 5a19 19 0 0 1 19 19" className="loaderArc"/><path d="M24 43A19 19 0 0 1 5 24" className="loaderArcSecondary"/></svg></span>;
@@ -467,11 +484,11 @@ export default function Workspace() {
           </div>
         </div>
 
-        <div className="topbarActions">
-          <nav className="pageNav" aria-label="Pages">
+        <nav className="pageNav" aria-label="Pages">
             <a className={`navLink${!showUsage ? " active" : ""}`} href="/" aria-current={!showUsage ? "page" : undefined} onClick={(event) => switchTab(event, "/")}>Transcribe</a>
             <a className={`navLink${showUsage ? " active" : ""}`} href="/usage" aria-current={showUsage ? "page" : undefined} onClick={(event) => switchTab(event, "/usage")}>Usage</a>
-          </nav>
+        </nav>
+        <div className="topbarActions">
           <div className="themeSwitch" role="group" aria-label="Color theme">
             {(["light", "dark", "system"] as ThemeMode[]).map((mode) => (
               <button
@@ -560,7 +577,7 @@ export default function Workspace() {
                           <div className={`queueItem fadeItem ${selectedIds.includes(item.id) ? "selected" : ""}`} key={item.id}>
                             <input className="fileCheckbox" type="checkbox" checked={selectedIds.includes(item.id)} disabled={processing} onChange={() => toggleSelected(item.id)} aria-label={`Select ${item.file.name}`} />
                             <div className="queueMain">
-                              <strong title={item.file.name}>{item.file.name}</strong>
+                              <strong title={item.file.name}><bdi>{item.file.name}</bdi></strong>
                               <span>{humanSize(item.file.size)} · {item.stage === "done" ? "Transcribed" : item.stage === "queued" ? "Waiting for worker" : item.stage === "idle" ? "Not started" : item.stage === "converting" ? `Preparing audio · ${item.progress}%` : item.stage === "uploading" ? `${item.segmentText || "Transcribing"} · ${item.progress}%` : "Retry available"}</span>
                               {(item.stage === "converting" || item.stage === "uploading") && <div className="progressTrack queueProgress" role="progressbar" aria-label={`Progress for ${item.file.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.progress}><div className="progressBar" style={{ width: `${item.progress}%` }} /></div>}
                               {item.error && <div className="queueError">{item.error}</div>}
@@ -613,13 +630,13 @@ export default function Workspace() {
               {completedItems.map((item) => (
                 <section className="resultCard fadeItem" key={`result-${item.id}`}>
                   <div className="resultHeader">
-                    <div className="resultIdentity"><span className="resultNumber">{String(items.indexOf(item) + 1).padStart(2, "0")}</span><div className="resultName"><h2>{item.file.name}</h2><span className={item.stage === "done" ? "successText" : ""}>{item.stage === "done" ? "Complete" : "Partial transcript"} · {humanSize(item.file.size)}</span></div></div>
+                    <div className="resultIdentity"><span className="resultNumber">{String(items.indexOf(item) + 1).padStart(2, "0")}</span><div className="resultName"><h2><bdi>{item.file.name}</bdi></h2><span className={item.stage === "done" ? "successText" : ""}>{item.stage === "done" ? "Complete" : "Partial transcript"} · {humanSize(item.file.size)}</span></div></div>
                     <div className="actions">
                       <button type="button" onClick={() => copyTranscript(item)}>{item.copied ? "Copied" : "Copy"}</button>
                       <button type="button" onClick={() => downloadTranscript(item)}>Download</button>
                     </div>
                   </div>
-                  <div className="transcript" dir="auto">{item.transcript}</div>
+                  <TranscriptText text={item.transcript} />
                 </section>
               ))}
             </div>
